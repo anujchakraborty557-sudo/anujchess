@@ -1,3 +1,573 @@
-<p>
-    hello world
-</p>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Simple JS Chess</title>
+<style>
+  body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #2c2c2c;
+    color: #eee;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    margin: 0;
+  }
+
+  h1 { margin-bottom: 10px; }
+
+  #game-container {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+  }
+
+  #board {
+    display: grid;
+    grid-template-columns: repeat(8, 60px);
+    grid-template-rows: repeat(8, 60px);
+    border: 5px solid #4a4a4a;
+    user-select: none;
+  }
+
+  .square {
+    width: 60px;
+    height: 60px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    font-size: 40px;
+    cursor: pointer;
+    position: relative;
+  }
+
+  .white { background-color: #eeeed2; color: black; }
+  .black { background-color: #769656; color: black; }
+  
+  .selected { background-color: #baca44 !important; }
+  .valid-move::after {
+    content: '';
+    position: absolute;
+    width: 15px;
+    height: 15px;
+    background-color: rgba(0, 0, 0, 0.2);
+    border-radius: 50%;
+  }
+  .valid-capture { background-color: #e56b6b !important; }
+
+  #status-panel {
+    background: #333;
+    padding: 20px;
+    border-radius: 8px;
+    width: 200px;
+    text-align: center;
+  }
+
+  #turn-indicator {
+    font-size: 1.2em;
+    margin-bottom: 15px;
+    font-weight: bold;
+  }
+
+  .white-turn { color: #fff; }
+  .black-turn { color: #aaa; }
+
+  #message {
+    color: #ffcc00;
+    font-weight: bold;
+    min-height: 24px;
+    margin-bottom: 10px;
+  }
+
+  button {
+    background: #4a90e2;
+    color: white;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    width: 100%;
+  }
+  button:hover { background: #357abd; }
+
+  #bot-controls input[type="range"] {
+    box-sizing: border-box;
+  }
+
+  #bot-controls label {
+    font-size: 14px;
+  }
+
+  /* Responsive adjustments */
+  @media (max-width: 600px) {
+    #board {
+      grid-template-columns: repeat(8, 40px);
+      grid-template-rows: repeat(8, 40px);
+    }
+    .square { width: 40px; height: 40px; font-size: 28px; }
+    #game-container { flex-direction: column; align-items: center; }
+    #status-panel { width: 100%; max-width: 340px; }
+  }
+</style>
+</head>
+<body>
+
+  <h1>Browser Chess</h1>
+  
+  <div id="game-container">
+    <div id="board"></div>
+    
+    <div id="status-panel">
+      <div id="turn-indicator" class="white-turn">White's Turn</div>
+      <div id="message"></div>
+      <button onclick="resetGame()">New Game</button>
+      <div style="margin-top:15px"><label>Game Mode</label><select id="gameMode" style="width:100%;padding:9px;margin-top:5px"><option value="bot">Play vs Bot</option><option value="local">2 Players — Same Device</option></select></div><div id="mode-controls" style="margin-top:15px;">
+        <label for="gameMode" style="display:block;margin-bottom:6px;">Game Mode</label>
+        <select id="gameMode" style="width:100%;padding:9px;border-radius:4px;border:0;font-size:14px;">
+          <option value="bot">Play vs Bot</option>
+          <option value="local">2 Players — Same Device</option>
+        </select>
+      </div>
+
+      <div id="bot-controls" style="margin-top:15px;">
+        <label for="eloSlider" style="display:block;margin-bottom:6px;">
+          Bot Strength: <strong id="eloValue">1200 Elo</strong>
+        </label>
+        <input id="eloSlider" type="range" min="300" max="3000" step="100" value="1200" style="width:100%;">
+      </div>
+
+      <div style="font-size:12px;color:#aaa;margin-top:10px;">
+        Castling: O-O and O-O-O supported
+      </div>
+    </div>
+  </div>
+
+<script>
+const boardEl = document.getElementById("board");
+const turnEl = document.getElementById("turn-indicator");
+const msgEl = document.getElementById("message");
+
+const P = {
+  w:{k:"♔",q:"♕",r:"♖",b:"♗",n:"♘",p:"♙"},
+  b:{k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"}
+};
+
+const START = [
+ ["br","bn","bb","bq","bk","bb","bn","br"],
+ ["bp","bp","bp","bp","bp","bp","bp","bp"],
+ [null,null,null,null,null,null,null,null],
+ [null,null,null,null,null,null,null,null],
+ [null,null,null,null,null,null,null,null],
+ [null,null,null,null,null,null,null,null],
+ ["wp","wp","wp","wp","wp","wp","wp","wp"],
+ ["wr","wn","wb","wq","wk","wb","wn","wr"]
+];
+
+let board, turn, selected, moves, gameOver, thinking;
+let mode = "bot";
+let elo = 1200;
+let rights;
+
+function copyBoard(b){ return b.map(r=>r.slice()); }
+function inside(r,c){ return r>=0&&r<8&&c>=0&&c<8; }
+
+function resetGame(){
+  board=copyBoard(START);
+  turn="w";
+  selected=null;
+  moves=[];
+  gameOver=false;
+  thinking=false;
+  rights={wK:true,wQ:true,bK:true,bQ:true};
+  msgEl.textContent="";
+  updateModeUI();
+  render();
+}
+
+function render(){
+  boardEl.innerHTML="";
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const sq=document.createElement("div");
+    sq.className="square "+((r+c)%2===0?"white":"black");
+    const pc=board[r][c];
+
+    if(pc){
+      sq.textContent=P[pc[0]][pc[1]];
+      sq.style.color=pc[0]==="w"?"#fff":"#000";
+      if(pc[0]==="w") sq.style.textShadow="0 0 2px #000";
+    }
+
+    if(selected&&selected.r===r&&selected.c===c) sq.classList.add("selected");
+
+    if(moves.some(m=>m.r===r&&m.c===c)){
+      if(pc) sq.classList.add("valid-capture");
+      else sq.classList.add("valid-move");
+    }
+
+    sq.addEventListener("click",()=>clickSquare(r,c));
+    boardEl.appendChild(sq);
+  }
+  updateTurn();
+}
+
+function updateTurn(){
+  if(gameOver) return;
+  if(thinking){
+    turnEl.textContent=`Bot (${elo} Elo) thinking...`;
+    turnEl.className="black-turn";
+  }else if(mode==="local"){
+    turnEl.textContent=turn==="w"?"White's Turn":"Black's Turn";
+    turnEl.className=turn==="w"?"white-turn":"black-turn";
+  }else{
+    turnEl.textContent=turn==="w"?"White's Turn":`Black Bot (${elo} Elo)`;
+    turnEl.className=turn==="w"?"white-turn":"black-turn";
+  }
+}
+
+function clickSquare(r,c){
+  if(gameOver||thinking) return;
+  if(mode==="bot"&&turn!=="w") return;
+
+  const own=board[r][c]&&board[r][c][0]===turn;
+  const chosen=moves.find(m=>m.r===r&&m.c===c);
+
+  if(selected&&chosen){
+    playMove(selected,{r,c});
+    return;
+  }
+
+  if(own){
+    selected={r,c};
+    moves=legalMoves(r,c,board);
+  }else{
+    selected=null;
+    moves=[];
+  }
+  render();
+}
+
+function playMove(from,to){
+  moveBoard(board,from,to);
+  selected=null;
+  moves=[];
+  turn=turn==="w"?"b":"w";
+
+  if(endCheck()) return;
+
+  render();
+
+  if(mode==="bot"&&turn==="b"){
+    thinking=true;
+    render();
+    setTimeout(botTurn,60);
+  }
+}
+
+function moveBoard(b,from,to,rightsObj=rights){
+  const piece=b[from.r][from.c];
+  const captured=b[to.r][to.c];
+  if(!piece) return;
+
+  const color=piece[0], type=piece[1];
+
+  // Castling.
+  if(type==="k"&&from.r===to.r&&Math.abs(to.c-from.c)===2){
+    if(to.c===6){
+      b[from.r][5]=b[from.r][7];
+      b[from.r][7]=null;
+    }else{
+      b[from.r][3]=b[from.r][0];
+      b[from.r][0]=null;
+    }
+  }
+
+  b[to.r][to.c]=piece;
+  b[from.r][from.c]=null;
+
+  if(rightsObj){
+    if(color==="w"&&type==="k"){rightsObj.wK=false;rightsObj.wQ=false;}
+    if(color==="b"&&type==="k"){rightsObj.bK=false;rightsObj.bQ=false;}
+
+    if(color==="w"&&type==="r"){
+      if(from.r===7&&from.c===0) rightsObj.wQ=false;
+      if(from.r===7&&from.c===7) rightsObj.wK=false;
+    }
+    if(color==="b"&&type==="r"){
+      if(from.r===0&&from.c===0) rightsObj.bQ=false;
+      if(from.r===0&&from.c===7) rightsObj.bK=false;
+    }
+
+    if(captured==="wr"){
+      if(to.r===7&&to.c===0) rightsObj.wQ=false;
+      if(to.r===7&&to.c===7) rightsObj.wK=false;
+    }
+    if(captured==="br"){
+      if(to.r===0&&to.c===0) rightsObj.bQ=false;
+      if(to.r===0&&to.c===7) rightsObj.bK=false;
+    }
+  }
+
+  if(type==="p"&&(to.r===0||to.r===7))
+    b[to.r][to.c]=color+"q";
+}
+
+function pseudoMoves(r,c,b,attackOnly=false){
+  const pc=b[r][c]; if(!pc)return [];
+  const color=pc[0], type=pc[1], out=[];
+  const slide={
+    r:[[1,0],[-1,0],[0,1],[0,-1]],
+    b:[[1,1],[1,-1],[-1,1],[-1,-1]],
+    q:[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]
+  };
+
+  if(type==="p"){
+    const d=color==="w"?-1:1;
+    if(attackOnly){
+      for(const dc of [-1,1]) if(inside(r+d,c+dc)) out.push({r:r+d,c:c+dc});
+      return out;
+    }
+    if(inside(r+d,c)&&!b[r+d][c]){
+      out.push({r:r+d,c});
+      const sr=color==="w"?6:1;
+      if(r===sr&&!b[r+2*d][c])out.push({r:r+2*d,c});
+    }
+    for(const dc of [-1,1]){
+      const nr=r+d,nc=c+dc;
+      if(inside(nr,nc)&&b[nr][nc]&&b[nr][nc][0]!==color)
+        out.push({r:nr,c:nc});
+    }
+    return out;
+  }
+
+  if(type==="n"||type==="k"){
+    const ds=type==="n"
+      ?[[2,1],[2,-1],[-2,1],[-2,-1],[1,2],[1,-2],[-1,2],[-1,-2]]
+      :[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+    for(const [dr,dc] of ds){
+      const nr=r+dr,nc=c+dc;
+      if(inside(nr,nc)&&(!b[nr][nc]||b[nr][nc][0]!==color))
+        out.push({r:nr,c:nc});
+    }
+    return out;
+  }
+
+  for(const [dr,dc] of slide[type]){
+    let nr=r+dr,nc=c+dc;
+    while(inside(nr,nc)){
+      if(!b[nr][nc]) out.push({r:nr,c:nc});
+      else{
+        if(b[nr][nc][0]!==color)out.push({r:nr,c:nc});
+        break;
+      }
+      nr+=dr;nc+=dc;
+    }
+  }
+  return out;
+}
+
+function kingPos(color,b){
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++)
+    if(b[r][c]===color+"k")return {r,c};
+  return null;
+}
+
+function attacked(r,c,by,b){
+  // Pawns.
+  const pr=r+(by==="w"?1:-1);
+  for(const dc of [-1,1])
+    if(inside(pr,c+dc)&&b[pr][c+dc]===by+"p")return true;
+
+  // Other pieces.
+  for(let rr=0;rr<8;rr++)for(let cc=0;cc<8;cc++){
+    const pc=b[rr][cc];
+    if(!pc||pc[0]!==by||pc[1]==="p")continue;
+    if(pseudoMoves(rr,cc,b,true).some(x=>x.r===r&&x.c===c))return true;
+  }
+  return false;
+}
+
+function inCheck(color,b){
+  const k=kingPos(color,b);
+  return !k||attacked(k.r,k.c,color==="w"?"b":"w",b);
+}
+
+function legalMoves(r,c,b){
+  const pc=b[r][c]; if(!pc)return [];
+  const color=pc[0], out=pseudoMoves(r,c,b);
+
+  // Castling.
+  if(pc[1]==="k"&&((color==="w"&&r===7&&c===4)||(color==="b"&&r===0&&c===4))){
+    const row=r, enemy=color==="w"?"b":"w";
+    if(!inCheck(color,b)){
+      const ks=color==="w"?rights.wK:rights.bK;
+      const qs=color==="w"?rights.wQ:rights.bQ;
+
+      if(ks&&b[row][7]===color+"r"&&!b[row][5]&&!b[row][6] &&
+         !attacked(row,5,enemy,b)&&!attacked(row,6,enemy,b))
+        out.push({r:row,c:6});
+
+      if(qs&&b[row][0]===color+"r"&&!b[row][1]&&!b[row][2]&&!b[row][3] &&
+         !attacked(row,3,enemy,b)&&!attacked(row,2,enemy,b))
+        out.push({r:row,c:2});
+    }
+  }
+
+  return out.filter(to=>{
+    const temp=copyBoard(b);
+    // Rights do not matter for king safety simulation.
+    const saved=rights;
+    rights={wK:false,wQ:false,bK:false,bQ:false};
+    moveBoard(temp,{r,c},to,rights);
+    rights=saved;
+    return !inCheck(color,temp);
+  });
+}
+
+function allMoves(color,b){
+  const arr=[];
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    if(b[r][c]&&b[r][c][0]===color){
+      for(const to of legalMoves(r,c,b))
+        arr.push({from:{r,c},to,piece:b[r][c],capture:b[to.r][to.c]});
+    }
+  }
+  return arr;
+}
+
+function endCheck(){
+  const ms=allMoves(turn,board);
+  if(!ms.length){
+    gameOver=true;
+    if(inCheck(turn,board)){
+      msgEl.textContent=`Checkmate! ${turn==="w"?"Black":"White"} wins!`;
+      turnEl.textContent="Game Over";
+    }else{
+      msgEl.textContent="Stalemate! Draw.";
+      turnEl.textContent="Draw";
+    }
+    render();
+    return true;
+  }
+  msgEl.textContent=inCheck(turn,board)?"Check!":"";
+  return false;
+}
+
+/* Simple offline bot. */
+const VAL={p:100,n:320,b:330,r:500,q:900,k:20000};
+
+function evaluate(b){
+  let score=0;
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const pc=b[r][c];if(!pc)continue;
+    const v=VAL[pc[1]];
+    const center=8-Math.abs(3.5-r)-Math.abs(3.5-c);
+    score+=(pc[0]==="b"?1:-1)*(v+center*2);
+  }
+  if(inCheck("w",b))score+=35;
+  if(inCheck("b",b))score-=35;
+  return score;
+}
+
+function search(b,depth,alpha,beta,maxBlack){
+  const color=maxBlack?"b":"w";
+  const ms=allMoves(color,b);
+  if(!ms.length){
+    if(inCheck(color,b))return color==="b"?-999999:999999;
+    return 0;
+  }
+  if(depth===0)return evaluate(b);
+
+  ms.sort((a,z)=>(z.capture?VAL[z.capture[1]]:0)-(a.capture?VAL[a.capture[1]]:0));
+
+  if(maxBlack){
+    let best=-Infinity;
+    for(const m of ms){
+      const n=copyBoard(b);
+      const saved=rights; rights={wK:false,wQ:false,bK:false,bQ:false};
+      moveBoard(n,m.from,m.to,rights); rights=saved;
+      best=Math.max(best,search(n,depth-1,alpha,beta,false));
+      alpha=Math.max(alpha,best);
+      if(alpha>=beta)break;
+    }
+    return best;
+  }else{
+    let best=Infinity;
+    for(const m of ms){
+      const n=copyBoard(b);
+      const saved=rights; rights={wK:false,wQ:false,bK:false,bQ:false};
+      moveBoard(n,m.from,m.to,rights); rights=saved;
+      best=Math.min(best,search(n,depth-1,alpha,beta,true));
+      beta=Math.min(beta,best);
+      if(alpha>=beta)break;
+    }
+    return best;
+  }
+}
+
+function botMove(){
+  if(mode!=="bot"||gameOver||turn!=="b")return;
+
+  const ms=allMoves("b",board);
+  if(!ms.length){endCheck();return;}
+
+  let depth=1;
+  if(elo>=800)depth=2;
+  if(elo>=1300)depth=3;
+  if(elo>=1900)depth=4;
+
+  const scored=[];
+  for(const m of ms){
+    const n=copyBoard(board);
+    const saved=rights; rights={wK:false,wQ:false,bK:false,bQ:false};
+    moveBoard(n,m.from,m.to,rights); rights=saved;
+    scored.push({m,score:search(n,depth-1,-Infinity,Infinity,false)});
+  }
+  scored.sort((a,b)=>b.score-a.score);
+
+  let pick=scored[0].m;
+  if(elo<900&&scored.length>1)pick=scored[Math.floor(Math.random()*Math.min(5,scored.length))].m;
+  else if(elo<1400&&scored.length>1&&Math.random()<0.25)pick=scored[1].m;
+
+  const saved=rights;
+  moveBoard(board,pick.from,pick.to,saved);
+  turn="w";
+  thinking=false;
+
+  if(!endCheck())render();
+}
+
+function botTurn(){
+  if(gameOver||mode!=="bot")return;
+  setTimeout(botMove,30);
+}
+
+function updateModeUI(){
+  const box=document.getElementById("bot-controls");
+  if(box)box.style.display=mode==="bot"?"block":"none";
+}
+
+function setupControls(){
+  const modeEl=document.getElementById("gameMode");
+  const slider=document.getElementById("eloSlider");
+
+  modeEl.addEventListener("change",()=>{
+    mode=modeEl.value;
+    resetGame();
+  });
+
+  slider.addEventListener("input",()=>{
+    elo=Number(slider.value);
+    document.getElementById("eloValue").textContent=elo+" Elo";
+    updateTurn();
+  });
+}
+
+setupControls();
+resetGame();
+</script>
+</body>
+</html>
